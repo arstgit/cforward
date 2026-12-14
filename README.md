@@ -151,8 +151,11 @@ work are discovered only by real traffic, so good IPs are precious:
 A client that connects but never sends a byte (`idle`) is neutral — switching cannot
 help a silent client. **Half-dead paths are cut**: while a segment is younger than
 `-stall-window`, if the client has spoken but the upstream produced no new bytes for
-`-stall-timeout`, the connection is closed (recorded as a `stall` failure) so the
-client notices and reconnects onto a healthy IP instead of waiting forever. Stability-first: an IP is only dead-skipped after
+`-stall-timeout`, the connection is closed so the client notices and reconnects onto
+a healthy IP instead of waiting forever. Stall verdicts are tiered: a silent upstream
+(`no_response`) or a mid-session stall after real traffic (`stall`) count as failures,
+but a stall cut before any real traffic flowed (e.g. an unfinished TLS handshake) is
+treated as neutral (`tiny`) — client behavior, not evidence against the IP. Stability-first: an IP is only dead-skipped after
 `-dead-after` consecutive failed segments, so a single transient stall on a flaky
 long-distance path never burns the IP or churns the pool.
 

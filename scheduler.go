@@ -8,9 +8,12 @@ import (
 )
 
 const (
-	// Refill when the best score in the pool drops below this (plenty of IPs,
-	// but all bad → still refresh).
-	scoreFloorTrigger = 50.0
+	// Refill when the best score in the pool drops below this. Calibrated for the
+	// two-pool regime: fresh dd-mode entries ≈ 66, used-but-never-active ≈ 46,
+	// penalized ≈ 5 — so only a pool where everything is penalized (or worse)
+	// triggers a refill. (Too high a floor caused a refill loop: every used trial
+	// sits at ~46 in -cfst-dd mode, making the pool look "all bad" forever.)
+	scoreFloorTrigger = 35.0
 	// Upper bound for one cfst round (includes download tests); killed on timeout.
 	cfstMaxDuration = 10 * time.Minute
 	// Scheduling evaluation period (event-driven primarily; this is the fallback).

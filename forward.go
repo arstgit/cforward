@@ -388,10 +388,14 @@ func (f *Forwarder) handle(client net.Conn) {
 // Verdicts:
 //   - active:       real traffic flowed → success
 //   - up_err:       upstream-side transport error → failure + in-loop switch (re-dial now)
-//   - stall:        upstream stopped answering while the client waited → failure
+//   - stall:        mid-session stall: real traffic had flowed, then the upstream
+//     stopped answering → failure
+//   - no_response:  upstream never sent a byte (one-way) → failure
 //   - no_data:      accepted TCP, nothing came back, ended quickly → failure
-//   - no_response:  one-way only, upstream never sent a byte → failure
-//   - tiny:         only a small exchange (a lone 200 / TLS handshake) → NEUTRAL
+//   - tiny:         only a small exchange (a lone 200 / TLS handshake) → NEUTRAL;
+//     this includes a stall cut before any real traffic flowed: the
+//     client began a handshake and never proceeded, which is
+//     client behavior, not evidence against the IP
 //   - idle:         client connected but never sent a byte → NEUTRAL
 //   - client_err:   client broke the connection → NEUTRAL
 //
@@ -402,6 +406,13 @@ func (f *Forwarder) handle(client net.Conn) {
 func (f *Forwarder) classify(res relayResult, c2u, u2c int64, flowSpan time.Duration) (verdict string, ok bool) {
 	total := c2u + u2c
 	switch {
+	case res.stalled && u2c == 0:
+		// Client spoke, upstream never answered a single byte: dead path.
+		return "no_response", false
+	case res.stalled && total < minActiveTotal:
+		// Cut before real traffic flowed (e.g. a handshake the client never
+		// finished). Same class as tiny: not the IP's fault.
+		return "tiny", false
 	case res.stalled:
 		return "stall", false
 	case res.upErr != nil:

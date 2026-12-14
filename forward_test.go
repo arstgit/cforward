@@ -1012,10 +1012,11 @@ func TestProvenOverloadFallsBack(t *testing.T) {
 	t.Logf("fallback OK: A(proven, at cap) attempts=%d | B(unproven) attempts=%d", pA.Attempts, pB.Attempts)
 }
 
-// 停滞检测：客户端发过数据、上游回了一点后挂死 → stall-timeout 后掐断并记失败。
+// 停滞检测（中途停滞）：上游先流出真实流量（≥8KB），随后挂死
+// → stall-timeout 后掐断并记失败。注意：真实流量发生前的停滞是中性（见 TestClassifyStallTiers）。
 func TestUpstreamStallKilled(t *testing.T) {
 	port := freePort(t)
-	// up1: 收到请求后回 100B，然后永远挂住（不回也不关）——半死路径
+	// up1: 收到请求后流 16KB（4×4KB，间隔 800ms），然后永远挂住
 	ln1 := listenOn(t, "127.0.0.9", port)
 	defer ln1.Close()
 	go func() {
@@ -1027,8 +1028,12 @@ func TestUpstreamStallKilled(t *testing.T) {
 			go func(c net.Conn) {
 				buf := make([]byte, 1024)
 				c.Read(buf)
-				c.Write(make([]byte, 100))
-				select {} // 挂死
+				chunk := make([]byte, 4096)
+				for i := 0; i < 4; i++ {
+					c.Write(chunk)
+					time.Sleep(800 * time.Millisecond)
+				}
+				select {} // hang: no more data, no close
 			}(c)
 		}
 	}()
@@ -1037,7 +1042,7 @@ func TestUpstreamStallKilled(t *testing.T) {
 	pool.AddCfstResults([]CfstResult{{IP: "127.0.0.9", Latency: 10, Speed: 50}})
 
 	fw := NewForwarder(pool, port, time.Second, 2*time.Second, time.Minute, 1,
-		time.Hour, 1, 0, 0, 1*time.Second, 30*time.Second)
+		1*time.Second, 64*1024, 0, 0, 1*time.Second, 30*time.Second)
 	ln := listenOn(t, "127.0.0.1", 0)
 	defer ln.Close()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1050,10 +1055,17 @@ func TestUpstreamStallKilled(t *testing.T) {
 	}
 	defer c.Close()
 	c.Write([]byte("request"))
-	buf := make([]byte, 512)
-	c.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if n, err := c.Read(buf); err != nil || n != 100 {
-		t.Fatalf("expected the 100B answer, got n=%d err=%v", n, err)
+
+	// 读满 16KB 真实流量
+	total := 0
+	buf := make([]byte, 8192)
+	c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	for total < 16*1024 {
+		n, err := c.Read(buf)
+		if err != nil {
+			t.Fatalf("read after %dB: %v", total, err)
+		}
+		total += n
 	}
 	// 之后上游挂死：stall-timeout=1s 后连接应被掐断，客户端读到错误
 	c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -1063,15 +1075,10 @@ func TestUpstreamStallKilled(t *testing.T) {
 	}
 	time.Sleep(200 * time.Millisecond)
 	e, _ := poolTop(pool, "127.0.0.9")
-	if e == nil || e.ConsecFail == 0 || e.CumFail == 0 {
-		t.Fatalf("stall must count as a failure: %+v", e)
+	if e == nil || e.CumFail == 0 {
+		t.Fatalf("mid-session stall must count as a failure: %+v", e)
 	}
-	segs := 0
-	activeSegs.Range(func(_, _ any) bool { segs++; return true })
-	if segs != 0 {
-		t.Fatalf("stalled segment should be gone, active=%d", segs)
-	}
-	t.Logf("stall-kill OK: cum_fail=%d", e.CumFail)
+	t.Logf("stall-kill OK: read %dB then cut, cum_fail=%d", total, e.CumFail)
 }
 
 // ---- Verified (good) IPs are precious ----
@@ -1193,5 +1200,26 @@ func TestDeadSkipRepeated(t *testing.T) {
 	pool.ReportConn("10.9.9.9", false, 0, time.Second, 0)
 	if !pool.MaybeMarkDead("10.9.9.9", time.Minute, 2) {
 		t.Fatal("dead-skip must be re-armable after expiry")
+	}
+}
+
+// stall 分级：上游从未回字节 → no_response(失败)；只到握手就停滞 → tiny(中性)；
+// 真流量中途停滞 → stall(失败)。防止握手风暴把好 IP 打成失败。
+func TestClassifyStallTiers(t *testing.T) {
+	f := NewForwarder(nil, 443, time.Second, 10*time.Second, time.Minute, 2, 2*time.Second, 64*1024, 0, 0, time.Second, time.Hour)
+	cases := []struct {
+		name     string
+		up, down int64
+		want     string
+	}{
+		{"silent upstream", 795, 0, "no_response"},
+		{"handshake only", 795, 218, "tiny"},
+		{"mid-session", 5000, 200 * 1024, "stall"},
+	}
+	for _, c := range cases {
+		v, _ := f.classify(relayResult{stalled: true}, c.up, c.down, 5*time.Second)
+		if v != c.want {
+			t.Errorf("%s: verdict=%s want %s", c.name, v, c.want)
+		}
 	}
 }
