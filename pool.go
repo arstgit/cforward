@@ -55,8 +55,9 @@ type IPEntry struct {
 	TransFail int     `json:"trans_fail"` // transport failures
 	Retries   int     `json:"retries"`    // downgrade dials attributed to this IP
 
-	ConsecFail int `json:"consec_fail"` // consecutive failures (penalty trigger)
-	CumFail    int `json:"cum_fail"`    // cumulative failures (eviction trigger)
+	ConsecFail     int `json:"consec_fail"`     // consecutive failures (penalty trigger)
+	CumFail        int `json:"cum_fail"`        // cumulative failures (eviction trigger)
+	LightSuccesses int `json:"light_successes"` // small-but-real payload sessions (0.5 weight credit)
 
 	LastSeenRound int       `json:"last_seen_round"` // last cfst round this IP appeared in
 	DeadUntil     time.Time `json:"dead_until"`      // dials skip this IP until this time (repeated failures)
@@ -93,13 +94,16 @@ func (e *IPEntry) speed() float64 {
 	return e.SpeedEMA
 }
 
-// successRate is the share of dial attempts that led to ACTIVE traffic segments
-// (the gold standard). TCP-only connectivity never counts.
+// successRate is the share of dial attempts that led to real traffic segments.
+// Full sessions (Successes) count 1.0; small-but-real payload sessions
+// (LightSuccesses) count 0.5 — enough to keep an IP's score from eroding while
+// it has not yet earned full verification. TCP-only connectivity never counts.
 func (e *IPEntry) successRate() float64 {
 	if e.Attempts == 0 {
 		return 1.0
 	}
-	return float64(e.Successes) / float64(e.Attempts)
+	credit := float64(e.Successes) + 0.5*float64(e.LightSuccesses)
+	return credit / float64(e.Attempts)
 }
 
 // retryRate is attributed retries over (retries + successful connections).
@@ -300,9 +304,11 @@ func (p *Pool) AddCfstResults(results []CfstResult) (added, refreshed int) {
 		}
 	}
 	// IPs unseen for 3 rounds with fewer than liveSamplesTakeover samples are stale → evict.
+	// Entries with payload evidence (full or light) are kept: they demonstrably work.
 	evicted := 0
 	for ip, e := range p.entries {
-		if e.LastSeenRound <= round-3 && e.Samples < liveSamplesTakeover {
+		if e.LastSeenRound <= round-3 && e.Samples < liveSamplesTakeover &&
+			e.Successes == 0 && e.LightSuccesses == 0 {
 			delete(p.entries, ip)
 			evicted++
 		}
@@ -326,26 +332,34 @@ func (p *Pool) AddCfstResults(results []CfstResult) (added, refreshed int) {
 
 func (p *Pool) evictLowestLocked(n int) {
 	type kv struct {
-		ip       string
-		score    float64
+		ip    string
+		score float64
+		// evidence: no payload ever served → most replaceable
 		verified bool
+		evidence bool
 	}
 	list := make([]kv, 0, len(p.entries))
 	for ip, e := range p.entries {
-		list = append(list, kv{ip, e.Score(), e.Verified})
+		list = append(list, kv{ip, e.Score(), e.Verified, e.Successes > 0 || e.LightSuccesses > 0})
 	}
-	// Unverified trials go first; they are plentiful and replaceable. Verified
-	// IPs are precious and only evicted when nothing else is left.
+	// Eviction order: (1) unverified with no payload evidence — never proven
+	// anything, fully replaceable; (2) unverified but with evidence — it has
+	// served real traffic, keep it over untested entries; (3) verified — only
+	// when nothing else is left.
 	sort.Slice(list, func(i, j int) bool {
-		if list[i].verified != list[j].verified {
-			return !list[i].verified
+		a, b := list[i], list[j]
+		if a.verified != b.verified {
+			return !a.verified
 		}
-		return list[i].score < list[j].score
+		if a.evidence != b.evidence {
+			return !a.evidence
+		}
+		return a.score < b.score
 	})
 	for _, k := range list[:n] {
 		delete(p.entries, k.ip)
 		slog.Info("evicted (pool overflow)", "ip", k.ip, "score", k.score,
-			"verified", k.verified)
+			"verified", k.verified, "evidence", k.evidence)
 	}
 }
 
@@ -539,6 +553,26 @@ func (p *Pool) ReportNeutral(ip string, retries int) {
 	if e != nil {
 		e.Samples++
 		e.Retries += retries
+		e.LastActive = time.Now()
+		e.UpdatedAt = time.Now()
+	}
+	p.mu.Unlock()
+	p.markDirty()
+	p.notify()
+}
+
+// ReportPartial records a session that carried a small but real payload (more
+// than a bare handshake, less than a full active session). It grants half a
+// success so the IP keeps some score and is protected from pool overflow, and
+// clears the consecutive-failure streak — the path demonstrably worked.
+func (p *Pool) ReportPartial(ip string, retries int) {
+	p.mu.Lock()
+	e := p.entries[ip]
+	if e != nil {
+		e.Samples++
+		e.Retries += retries
+		e.LightSuccesses++
+		e.ConsecFail = 0
 		e.LastActive = time.Now()
 		e.UpdatedAt = time.Now()
 	}

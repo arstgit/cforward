@@ -87,7 +87,7 @@ func defaultConfig() Config {
 		CfstDLTime:     10,
 		CfstTop:        20,
 		CfstDD:         true, // latency-only by default (saves traffic); opt in to download tests
-		MinActiveBytes: 64 * 1024,
+		MinActiveBytes: 8 * 1024,
 		MinActiveSpan:  Duration(2 * time.Second),
 		DeadSkip:       Duration(60 * time.Second),
 		DeadAfter:      2,

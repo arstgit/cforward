@@ -91,7 +91,7 @@ fall back to defaults.
 | `-cfst-dl-time` | `10` | cfst per-IP download test time limit in seconds (`-dt`) |
 | `-cfst-top` | `20` | cfst results added to the pool (`-p`) |
 | `-cfst-dd` | `true` | skip the cfst download speed test (default); set `-cfst-dd=false` to enable download tests |
-| `-min-active-bytes` | `65536` | a segment must move this many bytes to count as success |
+| `-min-active-bytes` | `8192` | a burst of this much payload counts as a full success |
 | `-min-active-span` | `2s` | or data must keep flowing for at least this long (changing traffic) |
 | `-dead-skip` | `60s` | skip IPs with repeated failures for this long |
 | `-dead-after` | `2` | consecutive failures before an IP is dead-skipped (stability-first) |
@@ -128,10 +128,12 @@ Score = `0.4 × latency + 0.3 × speed + 0.2 × success + 0.1 × retry`, each no
 - success rate = segments with ACTIVE traffic ÷ total dial attempts
 - retry rate = attributed retries ÷ (retries + successful connections)
 
-**Only active traffic is the gold standard.** A segment counts as a success only when the
-upstream sent data back with a real time span (`-min-active-span`, changing/ongoing flow)
-or in real volume (`-min-active-bytes`), with a minimum total of 8KB so a slow TLS
-handshake with no app data cannot masquerade as active traffic. Any segment that ends without such traffic and is
+**Only real traffic is the gold standard.** Segments are tiered by payload:
+a burst of `-min-active-bytes` (default 8KB) or a slow-but-sustained session (>=6KB with
+a flow span of `-min-active-span`) counts fully and verifies the IP; a small-but-real
+payload (>=2KB, more than a bare handshake) earns half credit so the IP keeps its score
+and is protected from pool overflow; a lone 200 or unfinished handshake stays neutral
+(`tiny`). Any segment that ends without such traffic and is
 not a client-side fault — TCP-only silence, a lone small response ("just a 200"), a TLS
 handshake with no data, a silent close, a rejected connection — is a failure AND marks
 the IP dead for `-dead-skip`, so the very next connection moves on; retry storms never

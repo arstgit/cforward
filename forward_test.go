@@ -506,33 +506,70 @@ func itoa(n int) string { return strconv.Itoa(n) }
 
 // classify 单元测试：只有"有变化的流量"才算成功。
 func TestClassify(t *testing.T) {
-	f := NewForwarder(nil, 443, time.Second, 10*time.Second, time.Minute, 1, 2*time.Second, 64*1024, 0, 0, 0, 0)
+	f := NewForwarder(nil, 443, time.Second, 10*time.Second, time.Minute, 1, 2*time.Second, 8*1024, 0, 0, 0, 0)
 	cases := []struct {
 		name     string
 		res      relayResult
 		up, down int64
 		span     time.Duration
-		wantOK   bool
+		want     string
 	}{
-		{"sustained flow", relayResult{upEOF: true}, 3000, 10000, 3 * time.Second, true},
-		{"big volume burst", relayResult{upEOF: true}, 4096, 128 * 1024, 200 * time.Millisecond, true},
-		{"one 200 only", relayResult{upEOF: true}, 300, 250, 50 * time.Millisecond, false},
-		{"no data quick close", relayResult{upEOF: true}, 300, 0, 0, false},
-		{"rejected before send", relayResult{upEOF: true}, 0, 0, 0, false},
-		{"client silent", relayResult{upEOF: true}, 0, 0, 0, false},
-		{"transport error", relayResult{upErr: errTest}, 300, 0, 0, false},
-		{"client rst", relayResult{clientErr: errTest}, 0, 0, 0, false},
-		{"client rst after traffic", relayResult{clientErr: errTest}, 1024, 200 * 1024, 4 * time.Second, true},
+		{"sustained flow", relayResult{upEOF: true}, 3000, 10000, 3 * time.Second, "active"},
+		{"big volume burst", relayResult{upEOF: true}, 4096, 128 * 1024, 200 * time.Millisecond, "active"},
+		{"slow sustained", relayResult{upEOF: true}, 1000, 5500, 4 * time.Second, "active"},
+		{"one 200 only", relayResult{upEOF: true}, 300, 250, 50 * time.Millisecond, "tiny"},
+		{"slow handshake only", relayResult{upEOF: true}, 800, 1100, 3 * time.Second, "tiny"},
+		{"error page burst", relayResult{upEOF: true}, 556, 3600, 1400 * time.Millisecond, "partial"},
+		{"one-way, no response", relayResult{upEOF: true}, 300, 0, 0, "no_response"},
+		{"rejected before send", relayResult{upEOF: true}, 0, 0, 0, "no_data"},
+		{"client silent", relayResult{upEOF: true}, 0, 0, 0, "idle"},
+		{"transport error", relayResult{upErr: errTest}, 300, 0, 0, "up_err"},
+		{"client rst", relayResult{clientErr: errTest}, 0, 0, 0, "client_err"},
+		{"client rst after traffic", relayResult{clientErr: errTest}, 1024, 200 * 1024, 4 * time.Second, "active"},
 	}
 	for _, c := range cases {
 		if c.name == "client silent" {
 			c.res.dur = 5 * time.Second
 		}
-		v, ok := f.classify(c.res, c.up, c.down, c.span)
-		if ok != c.wantOK {
-			t.Errorf("%s: verdict=%s ok=%v want ok=%v", c.name, v, ok, c.wantOK)
+		v, _ := f.classify(c.res, c.up, c.down, c.span)
+		if v != c.want {
+			t.Errorf("%s: verdict=%s want %s", c.name, v, c.want)
 		}
 	}
+}
+
+// partial 信用：小载荷会话给 0.5 权重、清零连败；溢出淘汰优先踢无信用条目。
+func TestPartialCredit(t *testing.T) {
+	pool := NewPool(t.TempDir()+"/pool.json", 3, 5)
+	pool.AddCfstResults([]CfstResult{
+		{IP: "8.8.8.1", Latency: 10, Speed: 10},
+		{IP: "8.8.8.2", Latency: 10, Speed: 10},
+		{IP: "8.8.8.3", Latency: 10, Speed: 10},
+	})
+
+	// 8.8.8.1 跑出小载荷；8.8.8.2 只有失败
+	pool.ReportPartial("8.8.8.1", 0)
+	pool.ReportPartial("8.8.8.1", 0)
+	pool.ReportConn("8.8.8.2", false, 0, time.Second, 0)
+	pool.ReportConn("8.8.8.2", false, 0, time.Second, 0)
+
+	e1, _ := poolTop(pool, "8.8.8.1")
+	if e1 == nil || e1.LightSuccesses != 2 || e1.ConsecFail != 0 {
+		t.Fatalf("partial credit not recorded: %+v", e1)
+	}
+	if rate := e1.successRate(); rate <= 0 {
+		t.Fatalf("partial should contribute to success rate: %v", rate)
+	}
+
+	// 溢出：加入第 4 个 IP，被踢的必须是无信用记录的（8.8.8.3，或任何无证据的），而不是 8.8.8.1
+	pool.AddCfstResults([]CfstResult{{IP: "8.8.8.4", Latency: 5, Speed: 10}})
+	if _, ok := poolTop(pool, "8.8.8.1"); !ok {
+		t.Fatalf("IP with partial credit must survive overflow eviction")
+	}
+	if pool.Size() != 3 {
+		t.Fatalf("pool must stay at cap: %d", pool.Size())
+	}
+	t.Logf("partial credit OK: 8.8.8.1 kept (light=%d)", e1.LightSuccesses)
 }
 
 // 只有活跃段才算成功：拨号成功但无活跃流量 → U=0。

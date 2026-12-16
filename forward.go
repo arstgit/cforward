@@ -18,10 +18,17 @@ import (
 // unacknowledged for this long abort the connection and surface as read/write errors.
 const tcpUserTimeoutOpt = 18
 
-// minActiveTotal is the minimum bytes a segment must move (both directions) to be
-// judged "active" at all — a lone TLS handshake (~1-4KB) must not count as real
-// traffic just because slow delivery stretched its flow span.
-const minActiveTotal = 8 * 1024
+// Traffic tiers (both directions combined):
+//   - minPartialTotal (2KB): beyond a bare TLS handshake — earns half-credit
+//     so small-but-real sessions keep an IP's score alive.
+//   - sustainedTotal (6KB): with a >= minActiveSpan flow span this is a slow-but-real
+//     session and counts as fully active (verified).
+//   - f.minActiveBytes (default 8KB): a single burst of real payload also counts
+//     as fully active.
+const (
+	minPartialTotal = 2 * 1024
+	sustainedTotal  = 6 * 1024
+)
 
 // activeConns counts live client connections (used by the status block).
 var activeConns atomic.Int64
@@ -332,6 +339,11 @@ func (f *Forwarder) handle(client net.Conn) {
 			// Gold standard: ongoing changing traffic (upstream sent data across time
 			// or in volume). Only this feeds Successes and the speed EMA.
 			f.pool.ReportConn(used.IP, true, total, res.dur, retries)
+		case "partial":
+			// Small but real payload (≥2KB): half-credit so the IP keeps a decent
+			// score and is protected from pool overflow while it works toward
+			// full verification.
+			f.pool.ReportPartial(used.IP, retries)
 		case "tiny":
 			// Neutral: a complete exchange happened (e.g. a full TLS handshake) but
 			// no real traffic followed. The TCP+TLS path works — the stall is at the
@@ -392,8 +404,11 @@ func (f *Forwarder) handle(client net.Conn) {
 //     stopped answering → failure
 //   - no_response:  upstream never sent a byte (one-way) → failure
 //   - no_data:      accepted TCP, nothing came back, ended quickly → failure
+//   - partial:      small but real payload (≥2KB) → HALF-CREDIT (0.5 success):
+//     keeps the IP's score alive and protects it from overflow eviction
+//     without granting full verification
 //   - tiny:         only a small exchange (a lone 200 / TLS handshake) → NEUTRAL;
-//     this includes a stall cut before any real traffic flowed: the
+//     this includes a stall cut before any real payload flowed: the
 //     client began a handshake and never proceeded, which is
 //     client behavior, not evidence against the IP
 //   - idle:         client connected but never sent a byte → NEUTRAL
@@ -409,15 +424,19 @@ func (f *Forwarder) classify(res relayResult, c2u, u2c int64, flowSpan time.Dura
 	case res.stalled && u2c == 0:
 		// Client spoke, upstream never answered a single byte: dead path.
 		return "no_response", false
-	case res.stalled && total < minActiveTotal:
-		// Cut before real traffic flowed (e.g. a handshake the client never
+	case res.stalled && total < minPartialTotal:
+		// Cut before any real payload flowed (e.g. a handshake the client never
 		// finished). Same class as tiny: not the IP's fault.
 		return "tiny", false
 	case res.stalled:
 		return "stall", false
 	case res.upErr != nil:
 		return "up_err", false
-	case u2c > 0 && total >= minActiveTotal && (flowSpan >= f.minActiveSpan || total >= f.minActiveBytes):
+	case u2c > 0 && total >= f.minActiveBytes:
+		// A burst of real payload.
+		return "active", true
+	case u2c > 0 && total >= sustainedTotal && flowSpan >= f.minActiveSpan:
+		// Slow but sustained: the payload kept moving over time.
 		return "active", true
 	case res.clientErr != nil:
 		return "client_err", false
@@ -430,6 +449,9 @@ func (f *Forwarder) classify(res relayResult, c2u, u2c int64, flowSpan time.Dura
 		return "idle", false
 	case u2c == 0:
 		return "no_response", false
+	case u2c > 0 && total >= minPartialTotal:
+		// Small but real payload: half-credit keeps the IP from eroding away.
+		return "partial", false
 	default:
 		return "tiny", false
 	}
