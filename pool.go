@@ -485,6 +485,22 @@ func (p *Pool) ReportConn(ip string, ok bool, bytes int64, duration time.Duratio
 	p.notify()
 }
 
+// VerifiedEntries returns copies of all verified entries (locked-in good IPs),
+// sorted by score descending — for the admin endpoint / app UI.
+func (p *Pool) VerifiedEntries() []*IPEntry {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	list := make([]*IPEntry, 0)
+	for _, e := range p.entries {
+		if e.Verified {
+			c := *e
+			list = append(list, &c)
+		}
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Score() > list[j].Score() })
+	return list
+}
+
 // VerifiedCount returns how many IPs have served real traffic (locked-in good IPs).
 func (p *Pool) VerifiedCount() int {
 	p.mu.Lock()

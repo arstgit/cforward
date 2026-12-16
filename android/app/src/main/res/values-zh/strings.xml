@@ -63,7 +63,11 @@
     <string name="tab_logs">日志</string>
 
     <!-- 概览 -->
-    <string name="overview_listen">监听于 %1$s</string>
+    <string name="section_current">当前使用</string>
+    <string name="section_good_ips">好 IP（已验证 %1$d）</string>
+    <string name="good_ips_none">还没有已验证的好 IP——跑出真实流量后会自动出现。</string>
+    <string name="stats_line">池 %1$d · 连接 %2$d · CFST %3$s</string>
+    <string name="conn_count">×%1$d</string>
 
     <!-- 设置 -->
     <string name="settings_relay_title">转发</string>

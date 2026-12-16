@@ -2,28 +2,31 @@ package com.cforward.app
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** One row of the admin endpoint's IP ranking. */
-data class TopIp(
+/** One IP row (from the verified list or the top ranking). */
+data class IpStat(
     val ip: String,
     val score: Double,
     val lat: Double,
     val speed: Double,
-    val verified: Boolean,
+    val successes: Int,
+    val verified: Boolean = false,
 )
 
 /** Snapshot of the Go core's admin /status response. */
 data class StatusSnapshot(
     val poolSize: Int,
     val poolMin: Int,
-    val verified: Int,
+    val verifiedCount: Int,
     val conns: Int,
     val cfstRunning: Boolean,
     val listen: String,
-    val top: List<TopIp>,
+    val verifiedIps: List<IpStat>,
+    val activeIps: List<String>,
 )
 
 /**
@@ -48,28 +51,38 @@ class StatusRepository {
 
     private fun parse(j: JSONObject): StatusSnapshot {
         val pool = j.getJSONObject("pool")
-        val topArr = pool.getJSONArray("top")
-        val top = ArrayList<TopIp>(topArr.length())
-        for (i in 0 until topArr.length()) {
-            val e = topArr.getJSONObject(i)
-            top.add(
-                TopIp(
+
+        val verifiedArr = pool.optJSONArray("verified_ips") ?: JSONArray()
+        val verified = ArrayList<IpStat>(verifiedArr.length())
+        for (i in 0 until verifiedArr.length()) {
+            val e = verifiedArr.getJSONObject(i)
+            verified.add(
+                IpStat(
                     ip = e.getString("ip"),
-                    score = e.getDouble("score"),
-                    lat = e.getDouble("lat"),
-                    speed = e.getDouble("speed"),
-                    verified = e.optBoolean("verified"),
+                    score = e.optDouble("score"),
+                    lat = e.optDouble("lat"),
+                    speed = e.optDouble("speed"),
+                    successes = e.optInt("successes"),
+                    verified = true,
                 )
             )
         }
+
+        val segArr = j.optJSONArray("active_segments") ?: JSONArray()
+        val active = ArrayList<String>(segArr.length())
+        for (i in 0 until segArr.length()) {
+            active.add(segArr.getJSONObject(i).optString("ip"))
+        }
+
         return StatusSnapshot(
             poolSize = pool.getInt("size"),
             poolMin = pool.optInt("min"),
-            verified = pool.optInt("verified"),
+            verifiedCount = pool.optInt("verified"),
             conns = j.optInt("active_conns"),
             cfstRunning = j.getJSONObject("cfst").optBoolean("running"),
             listen = j.optString("listen"),
-            top = top,
+            verifiedIps = verified,
+            activeIps = active,
         )
     }
 

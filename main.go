@@ -375,6 +375,18 @@ func writeStatusJSON(w http.ResponseWriter, cfg *Config, pool *Pool, sched *Sche
 			"last_active": e.LastActive.Format(time.RFC3339),
 		})
 	}
+	verifiedList := make([]map[string]any, 0)
+	for _, e := range pool.VerifiedEntries() {
+		verifiedList = append(verifiedList, map[string]any{
+			"ip":        e.IP,
+			"score":     round2(e.Score()),
+			"lat":       round2(e.latency()),
+			"speed":     round2(e.speed()),
+			"successes": e.Successes,
+			"cum_fail":  e.CumFail,
+		})
+	}
+
 	active := []map[string]any{}
 	activeSegs.Range(func(_, v any) bool {
 		s := v.(*segInfo)
@@ -420,6 +432,7 @@ func writeStatusJSON(w http.ResponseWriter, cfg *Config, pool *Pool, sched *Sche
 			"max":          cfg.PoolMax,
 			"best_score":   round2(pool.BestScore()),
 			"verified":     pool.VerifiedCount(),
+			"verified_ips": verifiedList,
 			"dead_skipped": pool.DeadSkippedCount(),
 			"top":          topList,
 		},

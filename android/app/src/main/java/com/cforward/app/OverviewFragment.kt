@@ -1,5 +1,6 @@
 package com.cforward.app
 
+import android.content.Context
 import android.content.res.ColorStateList
 import android.os.Bundle
 import android.view.View
@@ -13,7 +14,7 @@ import com.cforward.app.databinding.FragmentOverviewBinding
 import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** Overview tab: status pill, start/stop, stat tiles and the top-IP table. */
+/** Overview tab (minimal): status, toggle, current IP, good (verified) IPs. */
 class OverviewFragment : Fragment(R.layout.fragment_overview) {
 
     private var _binding: FragmentOverviewBinding? = null
@@ -46,8 +47,7 @@ class OverviewFragment : Fragment(R.layout.fragment_overview) {
         if (snap == null) {
             renderStopped()
         } else {
-            renderStats(snap)
-            renderTop(snap)
+            renderSnapshot(snap)
         }
     }
 
@@ -67,47 +67,48 @@ class OverviewFragment : Fragment(R.layout.fragment_overview) {
 
     private fun renderStopped() {
         val dash = getString(R.string.value_dash)
-        binding.statPool.text = dash
-        binding.statVerified.text = dash
-        binding.statVerified.setTextColor(color(R.color.on_surface))
-        binding.statConns.text = dash
-        binding.statCfst.text = dash
-        binding.topText.text = dash
-        val port = requireContext()
-            .getSharedPreferences(KeepAlive.PREFS, android.content.Context.MODE_PRIVATE)
+        binding.currentIp.text = dash
+        binding.currentConns.text = ""
+        binding.verifiedList.text = dash
+        binding.goodIpsTitle.text = getString(R.string.section_good_ips, 0)
+        binding.statsLine.text = ""
+        val port = requireContext().getSharedPreferences(KeepAlive.PREFS, Context.MODE_PRIVATE)
             .getInt("listen_port", 1234)
-        binding.listenText.text = getString(R.string.overview_listen, "127.0.0.1:$port")
+        binding.listenText.text = "127.0.0.1:$port"
     }
 
-    private fun renderStats(snap: StatusSnapshot) {
-        binding.statPool.text = snap.poolSize.toString()
-        binding.statVerified.text = snap.verified.toString()
-        binding.statVerified.setTextColor(color(if (snap.verified > 0) R.color.ok else R.color.on_surface))
-        binding.statConns.text = snap.conns.toString()
-        binding.statCfst.text =
-            getString(if (snap.cfstRunning) R.string.cfst_running else R.string.cfst_idle)
-        binding.statCfst.textSize = if (snap.cfstRunning) 18f else 22f
-        binding.listenText.text = getString(R.string.overview_listen, snap.listen.ifEmpty { "—" })
-    }
+    private fun renderSnapshot(snap: StatusSnapshot) {
+        // Current IP: the one carrying the most live connections; when idle, the
+        // top verified IP (what the next connection will use).
+        val counts = snap.activeIps.groupingBy { it }.eachCount()
+        val current = counts.maxByOrNull { it.value }?.key ?: snap.verifiedIps.firstOrNull()?.ip
+        binding.currentIp.text = current ?: getString(R.string.value_dash)
+        binding.currentConns.text =
+            if (current != null && counts.isNotEmpty()) getString(R.string.conn_count, counts[current] ?: 0) else ""
 
-    private fun renderTop(snap: StatusSnapshot) {
-        if (snap.top.isEmpty()) {
-            binding.topText.text = getString(R.string.top_empty)
-            return
-        }
-        val sb = StringBuilder(getString(R.string.top_header))
-        var anyVerified = false
-        for ((i, e) in snap.top.take(8).withIndex()) {
-            if (e.verified) anyVerified = true
-            sb.append(
-                String.format(
-                    Locale.US, "%-3d %-16s %6.1f %5.0fms %5.1fM%s\n",
-                    i + 1, e.ip, e.score, e.lat, e.speed, if (e.verified) " *" else ""
+        binding.goodIpsTitle.text = getString(R.string.section_good_ips, snap.verifiedIps.size)
+        binding.listenText.text = snap.listen.ifEmpty { "" }
+
+        if (snap.verifiedIps.isEmpty()) {
+            binding.verifiedList.text = getString(R.string.good_ips_none)
+        } else {
+            val sb = StringBuilder()
+            for (e in snap.verifiedIps) {
+                val mark = if (e.ip == current) "→ " else "  "
+                sb.append(
+                    String.format(
+                        Locale.US, "%s%-15s %4.0fms  ×%d\n",
+                        mark, e.ip, e.lat, e.successes
+                    )
                 )
-            )
+            }
+            binding.verifiedList.text = sb.toString().trimEnd()
         }
-        if (anyVerified) sb.append(getString(R.string.verified_legend))
-        binding.topText.text = sb.toString()
+
+        binding.statsLine.text = getString(
+            R.string.stats_line, snap.poolSize, snap.conns,
+            getString(if (snap.cfstRunning) R.string.cfst_running else R.string.cfst_idle)
+        )
     }
 
     private fun color(id: Int): Int = ContextCompat.getColor(requireContext(), id)
