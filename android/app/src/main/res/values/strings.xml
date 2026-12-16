@@ -56,4 +56,28 @@
     <string name="share_subject">cforward log</string>
     <string name="share_chooser">Share cforward log</string>
     <string name="log_empty">—</string>
+
+    <!-- Bottom navigation -->
+    <string name="tab_overview">Overview</string>
+    <string name="tab_settings">Settings</string>
+    <string name="tab_logs">Log</string>
+
+    <!-- Overview -->
+    <string name="overview_listen">Listening on %1$s</string>
+
+    <!-- Settings -->
+    <string name="settings_relay_title">Relay</string>
+    <string name="settings_keepalive_title">Background keep-alive</string>
+    <string name="keepalive_battery_on">Battery optimization: exempt</string>
+    <string name="keepalive_battery_off">Battery optimization: NOT exempt</string>
+    <string name="keepalive_fix">Fix</string>
+    <string name="keepalive_alarm_exact">Watchdog alarms: exact</string>
+    <string name="keepalive_alarm_limited">Watchdog alarms: inexact (grant for best reliability)</string>
+    <string name="keepalive_hint">Extreme keep-alive: besides the battery exemption, enable app autostart and lock this app in the recent-tasks list (needed on many Chinese ROMs). A 15-minute watchdog restarts the relay within seconds if the system kills it.</string>
+
+    <!-- Logs -->
+    <string name="logs_copy">Copy</string>
+    <string name="logs_clear">Clear</string>
+    <string name="logs_copied">Log copied</string>
+    <string name="logs_cleared">Log cleared</string>
 </resources>

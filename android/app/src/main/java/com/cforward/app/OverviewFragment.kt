@@ -1,0 +1,114 @@
+package com.cforward.app
+
+import android.content.res.ColorStateList
+import android.os.Bundle
+import android.view.View
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.activityViewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.cforward.app.databinding.FragmentOverviewBinding
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+/** Overview tab: status pill, start/stop, stat tiles and the top-IP table. */
+class OverviewFragment : Fragment(R.layout.fragment_overview) {
+
+    private var _binding: FragmentOverviewBinding? = null
+    private val binding get() = _binding!!
+    private val vm: MainViewModel by activityViewModels()
+
+    override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+        _binding = FragmentOverviewBinding.bind(view)
+
+        binding.btnToggle.setOnClickListener {
+            val ctx = requireContext()
+            if (vm.state.value.running) RelayControl.stop(ctx) else RelayControl.start(ctx)
+        }
+
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.state.collect { render(it) }
+            }
+        }
+    }
+
+    override fun onDestroyView() {
+        super.onDestroyView()
+        _binding = null
+    }
+
+    private fun render(s: UiState) {
+        renderPillAndButton(s.running)
+        val snap = s.snapshot
+        if (snap == null) {
+            renderStopped()
+        } else {
+            renderStats(snap)
+            renderTop(snap)
+        }
+    }
+
+    private fun renderPillAndButton(running: Boolean) {
+        if (running) {
+            binding.pillState.text = getString(R.string.status_running)
+            binding.pillState.backgroundTintList = ColorStateList.valueOf(color(R.color.ok))
+            binding.btnToggle.text = getString(R.string.btn_stop)
+            binding.btnToggle.backgroundTintList = ColorStateList.valueOf(color(R.color.error))
+        } else {
+            binding.pillState.text = getString(R.string.status_stopped)
+            binding.pillState.backgroundTintList = ColorStateList.valueOf(color(R.color.gray))
+            binding.btnToggle.text = getString(R.string.btn_start)
+            binding.btnToggle.backgroundTintList = ColorStateList.valueOf(color(R.color.brand))
+        }
+    }
+
+    private fun renderStopped() {
+        val dash = getString(R.string.value_dash)
+        binding.statPool.text = dash
+        binding.statVerified.text = dash
+        binding.statVerified.setTextColor(color(R.color.on_surface))
+        binding.statConns.text = dash
+        binding.statCfst.text = dash
+        binding.topText.text = dash
+        val port = requireContext()
+            .getSharedPreferences(KeepAlive.PREFS, android.content.Context.MODE_PRIVATE)
+            .getInt("listen_port", 1234)
+        binding.listenText.text = getString(R.string.overview_listen, "127.0.0.1:$port")
+    }
+
+    private fun renderStats(snap: StatusSnapshot) {
+        binding.statPool.text = snap.poolSize.toString()
+        binding.statVerified.text = snap.verified.toString()
+        binding.statVerified.setTextColor(color(if (snap.verified > 0) R.color.ok else R.color.on_surface))
+        binding.statConns.text = snap.conns.toString()
+        binding.statCfst.text =
+            getString(if (snap.cfstRunning) R.string.cfst_running else R.string.cfst_idle)
+        binding.statCfst.textSize = if (snap.cfstRunning) 18f else 22f
+        binding.listenText.text = getString(R.string.overview_listen, snap.listen.ifEmpty { "—" })
+    }
+
+    private fun renderTop(snap: StatusSnapshot) {
+        if (snap.top.isEmpty()) {
+            binding.topText.text = getString(R.string.top_empty)
+            return
+        }
+        val sb = StringBuilder(getString(R.string.top_header))
+        var anyVerified = false
+        for ((i, e) in snap.top.take(8).withIndex()) {
+            if (e.verified) anyVerified = true
+            sb.append(
+                String.format(
+                    Locale.US, "%-3d %-16s %6.1f %5.0fms %5.1fM%s\n",
+                    i + 1, e.ip, e.score, e.lat, e.speed, if (e.verified) " *" else ""
+                )
+            )
+        }
+        if (anyVerified) sb.append(getString(R.string.verified_legend))
+        binding.topText.text = sb.toString()
+    }
+
+    private fun color(id: Int): Int = ContextCompat.getColor(requireContext(), id)
+}

@@ -26,12 +26,20 @@ class ForwardService : Service() {
     companion object {
         private const val TAG = "cforward"
         private const val NOTIF_ID = 1
+
+        // Power: refresh the notification at most every 30s and only on change.
+        private const val NOTIF_INTERVAL_MS = 30_000L
+
+        /** True while this service instance is alive (used by nothing critical; debug/UI aid). */
+        @Volatile var running = false
+            private set
     }
 
     private var process: Process? = null
     private var stopping = false
     @Volatile private var notifStopping = false
     private var notifThread: Thread? = null
+    @Volatile private var lastNotifText: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -63,6 +71,11 @@ class ForwardService : Service() {
             writeConfig()
             startProcess()
             startNotifUpdates()
+            KeepAlive.schedule(this) // chain the watchdog while the relay is wanted
+            running = true
+            // Keep the watchdog chain alive: it revives us within seconds if the
+            // system kills the process, at negligible battery cost.
+            KeepAlive.schedule(this)
         } catch (e: Exception) {
             Log.e(TAG, "start failed", e)
             writeLog("start failed: ${e}")
@@ -73,9 +86,23 @@ class ForwardService : Service() {
     override fun onDestroy() {
         stopping = true
         notifStopping = true
+        running = false
         process?.destroy()
         process = null
+        // If the relay should be running, come back within seconds (the system
+        // may have killed us; a user stop clears the "wanted" flag first).
+        if (RelayControl.wanted(this)) {
+            KeepAlive.schedule(this, KeepAlive.QUICK_MS)
+        }
         super.onDestroy()
+    }
+
+    /** Swiping the app away must not take the relay down: re-arm a quick check. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (RelayControl.wanted(this)) {
+            KeepAlive.schedule(this, KeepAlive.QUICK_MS)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     // ---- notification ----
@@ -95,19 +122,22 @@ class ForwardService : Service() {
             .build()
     }
 
-    /** Refreshes the notification with live pool stats every 15 seconds. */
+    /** Refreshes the notification with live pool stats (at most every 30s, on change). */
     private fun startNotifUpdates() {
         if (notifThread != null) return
         notifThread = Thread {
             while (!notifStopping) {
                 val text = fetchSummary()
-                try {
-                    getSystemService(NotificationManager::class.java)
-                        .notify(NOTIF_ID, buildNotification(text))
-                } catch (_: Exception) {
+                if (text != lastNotifText) {
+                    lastNotifText = text
+                    try {
+                        getSystemService(NotificationManager::class.java)
+                            .notify(NOTIF_ID, buildNotification(text))
+                    } catch (_: Exception) {
+                    }
                 }
                 try {
-                    Thread.sleep(15000)
+                    Thread.sleep(NOTIF_INTERVAL_MS)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }

@@ -11,8 +11,8 @@ android {
         applicationId = "com.cforward.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20400
-        versionName = "2.4.0"
+        versionCode = 30000
+        versionName = "3.0.0"
     }
 
     buildTypes {
@@ -43,6 +43,7 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.activity.ktx)
+    implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.lifecycle.viewmodel.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.material)
