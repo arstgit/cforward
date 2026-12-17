@@ -11,8 +11,8 @@ android {
         applicationId = "com.cforward.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 30200
-        versionName = "3.2.0"
+        versionCode = 30201
+        versionName = "3.2.1"
     }
 
     buildTypes {

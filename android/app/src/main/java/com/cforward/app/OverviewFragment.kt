@@ -90,7 +90,9 @@ class OverviewFragment : Fragment(R.layout.fragment_overview) {
         binding.listenText.text = snap.listen.ifEmpty { "" }
 
         if (snap.verifiedIps.isEmpty()) {
-            binding.verifiedList.text = getString(R.string.good_ips_none)
+            binding.verifiedList.text =
+                if (snap.verifiedCount > 0) getString(R.string.good_ips_stale_core)
+                else getString(R.string.good_ips_none)
         } else {
             val sb = StringBuilder()
             for (e in snap.verifiedIps) {

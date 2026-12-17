@@ -165,8 +165,16 @@ class ForwardService : Service() {
 
     // ---- files & config ----
 
-    /** Copies bundled binaries/data from assets to filesDir on first start. */
+    /**
+     * Copies bundled binaries/data from assets to filesDir. Re-extraction is
+     * forced whenever the app version changes, otherwise an in-place app update
+     * would keep running the old core binary forever (the files already exist).
+     */
     private fun extractAssets() {
+        val prefs = getSharedPreferences("cforward", MODE_PRIVATE)
+        val currentVersion = appVersionCode()
+        val force = prefs.getInt("assets_version", 0) != currentVersion
+
         val pairs = listOf(
             "bin/cforward" to File(File(filesDir, "bin"), "cforward"),
             "cfst/cfst" to File(File(filesDir, "cfst"), "cfst"),
@@ -174,9 +182,10 @@ class ForwardService : Service() {
         )
         for ((asset, out) in pairs) {
             try {
-                if (!out.exists() || out.length() == 0L) {
+                if (force || !out.exists() || out.length() == 0L) {
                     out.parentFile?.mkdirs()
                     assets.open(asset).use { input -> out.outputStream().use { input.copyTo(it) } }
+                    if (force) writeLog("assets re-extracted for app version $currentVersion: $asset")
                 }
                 // always force the executable bit (owner + group + other)
                 out.setExecutable(true, true)
@@ -185,6 +194,19 @@ class ForwardService : Service() {
                 Log.e(TAG, "extract $asset failed", e)
                 writeLog("extract $asset failed: $e")
             }
+        }
+        if (force) {
+            prefs.edit().putInt("assets_version", currentVersion).apply()
+        }
+    }
+
+    private fun appVersionCode(): Int {
+        return try {
+            val pi = packageManager.getPackageInfo(packageName, 0)
+            @Suppress("DEPRECATION")
+            if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode.toInt() else pi.versionCode
+        } catch (e: Exception) {
+            0
         }
     }
 

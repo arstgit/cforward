@@ -66,6 +66,7 @@
     <string name="section_current">CURRENT IP</string>
     <string name="section_good_ips">GOOD IPs (verified %1$d)</string>
     <string name="good_ips_none">No verified IPs yet — an IP is promoted after it carries real traffic.</string>
+    <string name="good_ips_stale_core">The relay is still running an older core — restart it to load the updated one.</string>
     <string name="stats_line">pool %1$d · conns %2$d · CFST %3$s</string>
     <string name="conn_count">×%1$d</string>
 

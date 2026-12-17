@@ -14,9 +14,20 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.action) {
             Intent.ACTION_BOOT_COMPLETED,
-            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+            "android.intent.action.QUICKBOOT_POWERON" -> {
                 val prefs = context.getSharedPreferences(KeepAlive.PREFS, Context.MODE_PRIVATE)
                 if (prefs.getBoolean("start_on_boot", false)) {
+                    try {
+                        RelayControl.start(context)
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+
+            // App updated: the process was killed by the installer. Revive the
+            // relay so the (re-extracted) new core starts right away.
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (RelayControl.wanted(context)) {
                     try {
                         RelayControl.start(context)
                     } catch (_: Exception) {
