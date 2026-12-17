@@ -29,6 +29,9 @@ class ForwardService : Service() {
 
         // Power: refresh the notification at most every 30s and only on change.
         private const val NOTIF_INTERVAL_MS = 30_000L
+        // While the core is still booting ("starting…"), retry this often so the
+        // transient state ends quickly instead of lingering for the full 30s.
+        private const val STARTING_INTERVAL_MS = 3_000L
 
         /** True while this service instance is alive (used by nothing critical; debug/UI aid). */
         @Volatile var running = false
@@ -40,6 +43,8 @@ class ForwardService : Service() {
     @Volatile private var notifStopping = false
     private var notifThread: Thread? = null
     @Volatile private var lastNotifText: String? = null
+    private var adminUnreachableSince = 0L
+    private var adminWarned = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -122,12 +127,18 @@ class ForwardService : Service() {
             .build()
     }
 
-    /** Refreshes the notification with live pool stats (at most every 30s, on change). */
+    /**
+     * Refreshes the notification with live pool stats. While the core is still
+     * booting ("starting…"), retries every 3s; once stats flow, settles into
+     * the 30s cadence. Updates are skipped when the text is unchanged.
+     */
     private fun startNotifUpdates() {
         if (notifThread != null) return
         notifThread = Thread {
             while (!notifStopping) {
                 val text = fetchSummary()
+                val starting = text == getString(R.string.notif_starting)
+                noteAdminState(starting)
                 if (text != lastNotifText) {
                     lastNotifText = text
                     try {
@@ -137,12 +148,31 @@ class ForwardService : Service() {
                     }
                 }
                 try {
-                    Thread.sleep(NOTIF_INTERVAL_MS)
+                    Thread.sleep(if (starting) STARTING_INTERVAL_MS else NOTIF_INTERVAL_MS)
                 } catch (_: InterruptedException) {
                     return@Thread
                 }
             }
         }.apply { isDaemon = true; start() }
+    }
+
+    /**
+     * Diagnoses a permanently unreachable admin endpoint (the relay may still
+     * work): logs once per episode after 90s, e.g. port 18080 occupied.
+     */
+    private fun noteAdminState(starting: Boolean) {
+        if (!starting) {
+            adminUnreachableSince = 0L
+            adminWarned = false
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (adminUnreachableSince == 0L) {
+            adminUnreachableSince = now
+        } else if (!adminWarned && now - adminUnreachableSince > 90_000) {
+            adminWarned = true
+            writeLog("admin endpoint unreachable for >90s while the process is alive — is port 18080 occupied?")
+        }
     }
 
     private fun fetchSummary(): String {
