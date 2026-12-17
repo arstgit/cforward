@@ -15,7 +15,6 @@
     <string name="label_cfst">CFST</string>
     <string name="label_listen">Listen</string>
 
-    <string name="section_top_ips">TOP IPs</string>
     <string name="section_settings">SETTINGS</string>
     <string name="section_log">LOG</string>
 
@@ -38,9 +37,6 @@
     <string name="cfst_running">running</string>
     <string name="cfst_idle">idle</string>
 
-    <string name="top_empty">(pool empty, waiting for the first cfst round…)</string>
-    <string name="top_header">#   IP                score    lat   speed\n</string>
-    <string name="verified_legend">\n* verified (served real traffic)</string>
 
     <string name="toast_starting">Starting…</string>
     <string name="toast_settings_applied">Settings applied, relay restarted</string>
@@ -68,7 +64,8 @@
     <string name="good_ips_none">No verified IPs yet — an IP is promoted after it carries real traffic.</string>
     <string name="good_ips_stale_core">The relay is still running an older core — restart it to load the updated one.</string>
     <string name="stats_line">pool %1$d · conns %2$d · CFST %3$s</string>
-    <string name="conn_count">×%1$d</string>
+    <string name="conn_now">%1$d conns</string>
+    <string name="unit_runs">runs</string>
 
     <!-- Settings -->
     <string name="settings_relay_title">Relay</string>

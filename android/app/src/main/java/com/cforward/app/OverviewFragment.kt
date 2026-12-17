@@ -84,7 +84,7 @@ class OverviewFragment : Fragment(R.layout.fragment_overview) {
         val current = counts.maxByOrNull { it.value }?.key ?: snap.verifiedIps.firstOrNull()?.ip
         binding.currentIp.text = current ?: getString(R.string.value_dash)
         binding.currentConns.text =
-            if (current != null && counts.isNotEmpty()) getString(R.string.conn_count, counts[current] ?: 0) else ""
+            if (current != null && counts.isNotEmpty()) getString(R.string.conn_now, counts[current] ?: 0) else ""
 
         binding.goodIpsTitle.text = getString(R.string.section_good_ips, snap.verifiedIps.size)
         binding.listenText.text = snap.listen.ifEmpty { "" }
@@ -94,13 +94,14 @@ class OverviewFragment : Fragment(R.layout.fragment_overview) {
                 if (snap.verifiedCount > 0) getString(R.string.good_ips_stale_core)
                 else getString(R.string.good_ips_none)
         } else {
+            val unit = getString(R.string.unit_runs)
             val sb = StringBuilder()
             for (e in snap.verifiedIps) {
                 val mark = if (e.ip == current) "→ " else "  "
                 sb.append(
                     String.format(
-                        Locale.US, "%s%-15s %4.0fms  ×%d\n",
-                        mark, e.ip, e.lat, e.successes
+                        Locale.US, "%s%-15s %4.0fms  %d %s\n",
+                        mark, e.ip, e.lat, e.successes, unit
                     )
                 )
             }
