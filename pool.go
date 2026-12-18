@@ -433,7 +433,7 @@ func (p *Pool) ReportDial(ip string, ok bool, latencyMs float64) {
 		if penalized {
 			score = e.Score() // compute under the lock; the entry is still live
 		}
-		evict := e.CumFail >= p.evictBudget(e)
+		evict := p.shouldEvict(e)
 		p.mu.Unlock()
 		if penalized {
 			slog.Warn("ip penalized", "ip", ip, "consec_fail", consecFailPenalty, "score", score)
@@ -489,7 +489,7 @@ func (p *Pool) ReportConn(ip string, ok bool, bytes int64, duration time.Duratio
 		}
 	}
 	e.UpdatedAt = time.Now()
-	evict := e.CumFail >= p.evictBudget(e)
+	evict := p.shouldEvict(e)
 	p.mu.Unlock()
 	if evict {
 		p.Evict(ip, "cumulative failures")
@@ -614,15 +614,18 @@ func (p *Pool) MarkDead(ip string, deadSkip time.Duration) {
 	p.notify()
 }
 
-// evictBudget returns how many cumulative failures an entry tolerates before
-// eviction. Verified IPs (proven by real traffic) are precious: they get 4x the
-// budget of unproven trials, so client storms and transient stalls cannot kill
-// the few IPs that actually work.
-func (p *Pool) evictBudget(e *IPEntry) int {
+// shouldEvict reports whether an entry has exceeded its failure budget.
+// Verified IPs are NEVER evicted by failures: a network outage (e.g. switching
+// to an intranet without internet access) would otherwise wipe the whole
+// verified pool within minutes — those IPs are genuinely good and work again
+// after switching back. Their score decays naturally while failing (they drop
+// in the ranking) and recovers on the next successful session. Only unverified
+// trials are evicted by cumulative failures.
+func (p *Pool) shouldEvict(e *IPEntry) bool {
 	if e.Verified {
-		return p.failEvict * 4
+		return false
 	}
-	return p.failEvict
+	return e.CumFail >= p.failEvict
 }
 
 // Evict removes an IP from the pool and logs the event.

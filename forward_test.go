@@ -1260,3 +1260,31 @@ func TestClassifyStallTiers(t *testing.T) {
 		}
 	}
 }
+
+// 网络不可达期间：已验证 IP 累计大量失败也不得被淘汰（换网络后还能用）；
+// 未验证的试用 IP 照常按失败数淘汰。
+func TestVerifiedNeverEvictedByFailures(t *testing.T) {
+	pool := NewPool(t.TempDir()+"/pool.json", 200, 5)
+	pool.AddCfstResults([]CfstResult{
+		{IP: "7.7.7.1", Latency: 10, Speed: 10}, // 将成为 verified
+		{IP: "7.7.7.2", Latency: 10, Speed: 10}, // 普通试用
+	})
+	pool.ReportConn("7.7.7.1", true, 100000, time.Second, 0) // 真流量 → verified
+
+	// 模拟"切到公司内网"：所有连接都失败
+	for i := 0; i < 200; i++ {
+		pool.ReportConn("7.7.7.1", false, 0, time.Second, 0)
+		pool.ReportConn("7.7.7.2", false, 0, time.Second, 0)
+	}
+	a, okA := poolTop(pool, "7.7.7.1")
+	if !okA || !a.Verified {
+		t.Fatalf("verified IP must survive a network outage: present=%v %+v", okA, a)
+	}
+	if a.CumFail < 200 {
+		t.Fatalf("failures should still be recorded for score decay: %+v", a)
+	}
+	if _, okB := poolTop(pool, "7.7.7.2"); okB {
+		t.Fatalf("trial IP must still be evicted at fail-evict")
+	}
+	t.Logf("outage-proof OK: verified kept (cumfail=%d), trial evicted", a.CumFail)
+}
