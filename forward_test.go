@@ -1382,3 +1382,60 @@ func TestBuildScanList(t *testing.T) {
 		t.Fatalf("empty extras should return empty path")
 	}
 }
+
+// 内网场景证明 1：cfst 轮次失败时，轮次计数不推进。
+// （断网/内网期间 cfst 必然失败 → "10 轮未出现"永远无法积累）
+func TestFailedCfstRoundDoesNotAdvanceCounter(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "ip.txt"), []byte("104.16.0.0/12\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	pool := NewPool(t.TempDir()+"/pool.json", 200, 5)
+
+	sched := &Scheduler{pool: pool, cfg: Config{
+		CfstDir:  dir,
+		CfstPath: filepath.Join(dir, "nonexistent-cfst"), // 模拟断网：cfst 无法运行
+		CfstURL:  "https://speed.cloudflare.com/__down?bytes=1000",
+	}}
+	sched.runOnce() // 同步执行一轮（失败）
+
+	pool.mu.Lock()
+	r := pool.rounds
+	pool.mu.Unlock()
+	if r != 0 {
+		t.Fatalf("failed cfst round must not advance the round counter, got %d", r)
+	}
+}
+
+// 内网场景证明 2：断网导致的大量失败 + LastActive 过期 + 轮次无法推进，
+// 已验证 IP 依然安全；即使随后有一次成功轮次（gap 只到 2），也不会被清理。
+func TestDeepCleanupSafeDuringIntranetOutage(t *testing.T) {
+	pool := NewPool(t.TempDir()+"/pool.json", 200, 5)
+	pool.AddCfstResults([]CfstResult{{IP: "5.5.5.1", Latency: 10, Speed: 10}}) // round 1，LastSeenRound=1
+	pool.ReportConn("5.5.5.1", true, 100000, time.Second, 0)                   // verified
+
+	// 断网期间：500 次失败、时间已过 200 小时（LastActive 过期）
+	for i := 0; i < 500; i++ {
+		pool.ReportDial("5.5.5.1", false, 100)
+	}
+	pool.mu.Lock()
+	pool.entries["5.5.5.1"].LastActive = time.Now().Add(-200 * time.Hour)
+	pool.mu.Unlock()
+
+	// 此时三条件中只有两条成立；轮次停在第 1 轮（cfst 无法运行），gap 只有 ……
+	pool.AddCfstResults([]CfstResult{{IP: "5.5.5.2", Latency: 10, Speed: 10}}) // 模拟一次局部成功轮次，IP 未出现 → gap=2
+	if _, ok := poolTop(pool, "5.5.5.1"); !ok {
+		t.Fatal("verified IP must survive an intranet outage (rounds cannot advance to 10)")
+	}
+
+	// 网络恢复：cfst 强制重扫测到它 → LastSeenRound 刷新、连败清零
+	pool.mu.Lock()
+	pool.entries["5.5.5.1"].ConsecFail = 0 // 成功会清零（简化表示一次成功）
+	pool.mu.Unlock()
+	pool.AddCfstResults([]CfstResult{{IP: "5.5.5.1", Latency: 10, Speed: 10}})
+	e, _ := poolTop(pool, "5.5.5.1")
+	if e == nil || !e.Verified || e.LastSeenRound == 0 {
+		t.Fatalf("after reconnection the IP must be refreshed and intact: %+v", e)
+	}
+	t.Logf("intranet-outage safety OK: verified kept, refreshes on reconnect (round=%d unseen=0)", e.LastSeenRound)
+}

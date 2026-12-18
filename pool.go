@@ -32,9 +32,14 @@ const (
 	penaltyFactor = 0.1
 
 	// Deep cleanup for VERIFIED IPs (all conditions must hold simultaneously):
-	// a proven-good IP is removed only when it is conclusively dead. A network
-	// outage can never satisfy this: failed cfst rounds do not advance the round
-	// counter, and any success (full or partial) resets the failure streak.
+	// a proven-good IP is removed only when it is conclusively dead. An intranet
+	// / offline period can NEVER satisfy this:
+	//   - failed cfst rounds return early in scheduler.runOnce and never reach
+	//     AddCfstResults, so the round counter is frozen and "10 rounds unseen"
+	//     cannot accumulate no matter how long the outage lasts;
+	//   - any success (full or partial) resets the failure streak;
+	//   - the 72h idle guard plus a frozen round gap cannot both progress while
+	//     there is no connectivity.
 	verifiedDeepFailStreak = 200            // consecutive failures since the last success
 	verifiedDeepUnseen     = 10             // absent from this many consecutive cfst rounds
 	verifiedDeepMinIdle    = 72 * time.Hour // no payload served for this long
