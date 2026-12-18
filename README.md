@@ -148,7 +148,11 @@ work are discovered only by real traffic, so good IPs are precious:
   counters, they are **never evicted by failures** (a network outage — e.g. moving
   to an intranet with no internet — demotes them by score but keeps them for when
   connectivity returns), and pool-overflow/stale eviction always drops unverified
-  entries first. Only unverified trials are evicted by `-fail-evict`.
+  entries first. Only unverified trials are evicted by `-fail-evict`. The single
+exception: a verified IP is **deep-cleaned** only when it is conclusively dead —
+200+ consecutive failures AND absent from the last 10 cfst rounds (a network
+outage can never trigger this: failed cfst rounds don't advance the round
+counter, and any success resets the streak).
 - **Trial pool**: everything else, used only when no verified IP works; a trial IP
   that serves real traffic is promoted and locked in. Trial IPs respect
   `-max-per-ip` so one bad IP cannot absorb the whole pool.

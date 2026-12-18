@@ -31,6 +31,13 @@ const (
 	// ...by this factor.
 	penaltyFactor = 0.1
 
+	// Deep cleanup for VERIFIED IPs (all conditions must hold simultaneously):
+	// a proven-good IP is removed only when it is conclusively dead. A network
+	// outage can never satisfy this: failed cfst rounds do not advance the round
+	// counter, and any success (full or partial) resets the failure streak.
+	verifiedDeepFailStreak = 200 // consecutive failures since the last success
+	verifiedDeepUnseen     = 10  // absent from this many consecutive cfst rounds
+
 	// Latency normalization ceiling (1000ms → 0 points)
 	latNormMs = 1000.0
 	// Speed normalization saturation parameter (20MB/s → ~63 points)
@@ -313,6 +320,20 @@ func (p *Pool) AddCfstResults(results []CfstResult) (added, refreshed int) {
 			evicted++
 		}
 	}
+	// Deep cleanup: verified IPs are otherwise permanent; remove only the
+	// conclusively dead (long failure streak + long cfst absence).
+	deepEvicted := 0
+	for ip, e := range p.entries {
+		if e.Verified &&
+			e.ConsecFail >= verifiedDeepFailStreak &&
+			round-e.LastSeenRound >= verifiedDeepUnseen {
+			delete(p.entries, ip)
+			deepEvicted++
+			slog.Warn("verified ip deep-cleaned (conclusively dead)",
+				"ip", ip, "consec_fail", e.ConsecFail,
+				"unseen_rounds", round-e.LastSeenRound)
+		}
+	}
 	// Enforce the pool cap: evict the lowest-scoring entries beyond it.
 	over := len(p.entries) - p.max
 	if over > 0 {
@@ -320,7 +341,7 @@ func (p *Pool) AddCfstResults(results []CfstResult) (added, refreshed int) {
 	}
 	p.mu.Unlock()
 
-	if added > 0 || refreshed > 0 || evicted > 0 {
+	if added > 0 || refreshed > 0 || evicted > 0 || deepEvicted > 0 {
 		slog.Info("cfst round merged",
 			"round", round, "added", added, "refreshed", refreshed,
 			"stale_evicted", evicted, "pool_size", p.Size())

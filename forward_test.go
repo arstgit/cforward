@@ -1288,3 +1288,62 @@ func TestVerifiedNeverEvictedByFailures(t *testing.T) {
 	}
 	t.Logf("outage-proof OK: verified kept (cumfail=%d), trial evicted", a.CumFail)
 }
+
+// 深度清理：已验证 IP 只有同时满足「200 次连续失败 + 连续 10 轮 cfst 未出现」
+// 才会被删除；网络中断期间（失败轮不推进轮次、成功会清零连败）永远触发不了。
+func TestVerifiedDeepCleanup(t *testing.T) {
+	pool := NewPool(t.TempDir()+"/pool.json", 200, 5)
+	pool.AddCfstResults([]CfstResult{
+		{IP: "6.6.6.1", Latency: 10, Speed: 10},
+		{IP: "6.6.6.2", Latency: 10, Speed: 10},
+	})
+	pool.ReportConn("6.6.6.1", true, 100000, time.Second, 0) // verified, round 1
+
+	// 200 次连续失败
+	for i := 0; i < 200; i++ {
+		pool.ReportConn("6.6.6.1", false, 0, time.Second, 0)
+	}
+	if _, ok := poolTop(pool, "6.6.6.1"); !ok {
+		t.Fatal("verified IP must survive until ALL deep conditions are met (rounds not yet elapsed)")
+	}
+
+	// 9 轮未出现：仍不删
+	for i := 0; i < 9; i++ {
+		pool.AddCfstResults([]CfstResult{{IP: "6.6.6.2", Latency: 10, Speed: 10}})
+	}
+	if _, ok := poolTop(pool, "6.6.6.1"); !ok {
+		t.Fatal("9 unseen rounds is not enough for deep cleanup")
+	}
+
+	// 第 10 轮未出现：深度清理
+	pool.AddCfstResults([]CfstResult{{IP: "6.6.6.2", Latency: 10, Speed: 10}})
+	if _, ok := poolTop(pool, "6.6.6.1"); ok {
+		t.Fatal("verified IP should be deep-cleaned after 200 failures + 10 unseen rounds")
+	}
+	t.Logf("deep-cleanup OK")
+}
+
+// 深度清理不误伤：中途任意一次成功会清零连败，之后即使再失败也不满足条件。
+func TestVerifiedDeepCleanupSafe(t *testing.T) {
+	pool := NewPool(t.TempDir()+"/pool.json", 200, 5)
+	pool.AddCfstResults([]CfstResult{
+		{IP: "6.6.6.3", Latency: 10, Speed: 10},
+		{IP: "6.6.6.4", Latency: 10, Speed: 10},
+	})
+	pool.ReportConn("6.6.6.3", true, 100000, time.Second, 0)
+
+	for i := 0; i < 150; i++ {
+		pool.ReportConn("6.6.6.3", false, 0, time.Second, 0)
+	}
+	pool.ReportConn("6.6.6.3", true, 100000, time.Second, 0) // 一次成功 → 清零
+	for i := 0; i < 150; i++ {
+		pool.ReportConn("6.6.6.3", false, 0, time.Second, 0) // 150 < 200
+	}
+	for i := 0; i < 12; i++ {
+		pool.AddCfstResults([]CfstResult{{IP: "6.6.6.4", Latency: 10, Speed: 10}})
+	}
+	if _, ok := poolTop(pool, "6.6.6.3"); !ok {
+		t.Fatal("an IP with a recent success must not be deep-cleaned")
+	}
+	t.Logf("deep-cleanup safety OK")
+}
