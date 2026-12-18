@@ -39,6 +39,7 @@ class ForwardService : Service() {
     }
 
     private var process: Process? = null
+    @Volatile private var processStartedAt = 0L
     private var stopping = false
     @Volatile private var notifStopping = false
     private var notifThread: Thread? = null
@@ -182,14 +183,30 @@ class ForwardService : Service() {
             conn.readTimeout = 1500
             val body = conn.inputStream.bufferedReader().readText()
             conn.disconnect()
+            // Lenient parse: an older core may lack newer fields (e.g. "verified").
+            // A valid response always means the relay is running — never show
+            // "starting…" just because a field is missing.
             val j = JSONObject(body)
-            val p = j.getJSONObject("pool")
-            getString(
-                R.string.notif_stats,
-                p.getInt("size"), p.getInt("verified"), j.getInt("active_conns")
-            )
+            val pool = j.optJSONObject("pool")
+            val size = pool?.optInt("size", -1) ?: -1
+            if (pool == null || size < 0) {
+                getString(R.string.notif_running_nodata)
+            } else {
+                val verified = pool.optInt(
+                    "verified", pool.optJSONArray("verified_ips")?.length() ?: 0
+                )
+                getString(R.string.notif_stats, size, verified, j.optInt("active_conns", 0))
+            }
         } catch (e: Exception) {
-            if (process?.isAlive == true) getString(R.string.notif_starting) else getString(R.string.notif_stopped)
+            if (process?.isAlive != true) {
+                getString(R.string.notif_stopped)
+            } else if (System.currentTimeMillis() - processStartedAt > 60_000) {
+                // Alive but the admin endpoint stays unreachable: the relay may
+                // still be serving; don't claim "starting" forever.
+                getString(R.string.notif_running_nodata)
+            } else {
+                getString(R.string.notif_starting)
+            }
         }
     }
 
@@ -263,8 +280,10 @@ class ForwardService : Service() {
 
     // ---- process ----
 
+    @Synchronized
     private fun startProcess() {
         if (process?.isAlive == true) return
+        killStrayCores()
         val bin = File(filesDir, "bin/cforward").absolutePath
         val cfg = File(filesDir, "config.json").absolutePath
         val log = File(filesDir, "cforward.log")
@@ -274,6 +293,7 @@ class ForwardService : Service() {
         // (SELinux: no execute_no_trans on app_data_file). Fall back to loading
         // the static PIE via /system/bin/linker64, which only needs read+mmap.
         process = startWithFallback(bin, args, log)
+        if (process != null) processStartedAt = System.currentTimeMillis()
         if (process == null) {
             val diag = StringBuilder("exec failed (direct + linker64)\n")
             diag.append("canExecute=").append(File(bin).canExecute())
@@ -283,6 +303,35 @@ class ForwardService : Service() {
             return
         }
         monitor()
+    }
+
+    /**
+     * Kills leftover "cforward" processes from earlier runs. App updates and
+     * force-stops can orphan the native core; a stray holds :1234 and :18080,
+     * making the new core fail to bind while stale state poisons the UI.
+     * Sends SIGTERM so the stray flushes pool.json before exiting.
+     */
+    private fun killStrayCores() {
+        try {
+            val ps = Runtime.getRuntime().exec(arrayOf("/system/bin/ps", "-A", "-o", "PID,NAME"))
+            val out = ps.inputStream.bufferedReader().readText()
+            ps.waitFor()
+            for (line in out.lineSequence()) {
+                val parts = line.trim().split(Regex("\\s+"))
+                if (parts.size < 2 || parts[1] != "cforward") continue
+                val pid = parts[0].toIntOrNull() ?: continue
+                try {
+                    Runtime.getRuntime()
+                        .exec(arrayOf("/system/bin/kill", "-TERM", pid.toString()))
+                        .waitFor()
+                    writeLog("killed stray core pid=$pid")
+                } catch (e: Exception) {
+                    writeLog("stray core kill failed pid=$pid: $e")
+                }
+            }
+        } catch (e: Exception) {
+            writeLog("stray core scan failed: $e")
+        }
     }
 
     private fun startWithFallback(bin: String, args: List<String>, log: File): Process? {

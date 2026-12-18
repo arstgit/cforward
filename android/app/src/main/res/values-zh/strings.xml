@@ -46,6 +46,7 @@
 
     <string name="notif_title">cforward 转发</string>
     <string name="notif_starting">正在启动…</string>
+    <string name="notif_running_nodata">运行中（状态暂不可用）</string>
     <string name="notif_stopped">已停止</string>
     <string name="notif_stats">池 %1$d · 已验证 %2$d · 连接 %3$d</string>
 

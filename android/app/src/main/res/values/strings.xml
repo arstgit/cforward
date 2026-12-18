@@ -46,6 +46,7 @@
 
     <string name="notif_title">cforward relay</string>
     <string name="notif_starting">starting…</string>
+    <string name="notif_running_nodata">running (status unavailable)</string>
     <string name="notif_stopped">stopped</string>
     <string name="notif_stats">pool %1$d · verified %2$d · conns %3$d</string>
 
