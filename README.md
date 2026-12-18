@@ -150,9 +150,12 @@ work are discovered only by real traffic, so good IPs are precious:
   connectivity returns), and pool-overflow/stale eviction always drops unverified
   entries first. Only unverified trials are evicted by `-fail-evict`. The single
 exception: a verified IP is **deep-cleaned** only when it is conclusively dead —
-200+ consecutive failures AND absent from the last 10 cfst rounds (a network
-outage can never trigger this: failed cfst rounds don't advance the round
-counter, and any success resets the streak).
+200+ consecutive failures AND absent from the last 10 cfst rounds AND no payload
+served for 72h. Every cfst round **force-rescans all verified IPs** (they are
+appended to the scan list), so "10 rounds unseen" genuinely means "failed 10
+measurements" rather than "the random sampler happened to miss it". A network
+outage can never trigger the cleanup: failed cfst rounds don't advance the round
+counter, and any success resets the streak.
 - **Trial pool**: everything else, used only when no verified IP works; a trial IP
   that serves real traffic is promoted and locked in. Trial IPs respect
   `-max-per-ip` so one bad IP cannot absorb the whole pool.

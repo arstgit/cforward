@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -32,6 +33,13 @@ type CfstOpts struct {
 	DLTime  int  // -dt
 	Top     int  // -p: number of results added to the pool
 	DD      bool // -dd: skip the download speed test
+
+	// ExtraIPs are force-scanned every round (the verified IPs): cfst randomly
+	// samples only a slice of the ranges each run, so without this a good IP
+	// could go unseen for many rounds just by luck.
+	ExtraIPs []string
+	// ScanFile is the generated -f target (set by RunCfst from ExtraIPs).
+	ScanFile string
 }
 
 func cfstArgs(o CfstOpts) []string {
@@ -51,7 +59,39 @@ func cfstArgs(o CfstOpts) []string {
 		// so the ranking impact is minimal while per-round traffic drops to KBs.
 		args = append(args, "-dd")
 	}
+	if o.ScanFile != "" {
+		args = append(args, "-f", o.ScanFile)
+	}
 	return args
+}
+
+// buildScanList writes <cfstDir>/.scan-list-<pid>.txt containing the original
+// ip.txt plus one line per extra IP, so verified IPs are measured every round.
+func buildScanList(cfstDir string, extraIPs []string) (string, error) {
+	if len(extraIPs) == 0 {
+		return "", nil
+	}
+	base := filepath.Join(cfstDir, "ip.txt")
+	data, err := os.ReadFile(base)
+	if err != nil {
+		return "", fmt.Errorf("read ip.txt: %w", err)
+	}
+	var b strings.Builder
+	b.Write(data)
+	if len(data) > 0 && !strings.HasSuffix(string(data), "\n") {
+		b.WriteString("\n")
+	}
+	for _, ip := range extraIPs {
+		if ip != "" {
+			b.WriteString(ip)
+			b.WriteString("\n")
+		}
+	}
+	path := filepath.Join(cfstDir, fmt.Sprintf(".scan-list-%d.txt", os.Getpid()))
+	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+		return "", fmt.Errorf("write scan list: %w", err)
+	}
+	return path, nil
 }
 
 // Result rows start with an IPv4 address followed by:

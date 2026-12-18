@@ -109,15 +109,21 @@ func (s *Scheduler) runOnce() {
 	ctx, cancel := context.WithTimeout(base, cfstMaxDuration)
 	defer cancel()
 
-	slog.Info("cfst round starting", "dir", s.cfg.CfstDir)
+	verified := s.pool.VerifiedEntries()
+	extra := make([]string, 0, len(verified))
+	for _, e := range verified {
+		extra = append(extra, e.IP)
+	}
+	slog.Info("cfst round starting", "dir", s.cfg.CfstDir, "verified_targets", len(extra))
 	opts := CfstOpts{
-		URL:     s.cfg.CfstURL,
-		Threads: s.cfg.CfstThreads,
-		Tests:   s.cfg.CfstTests,
-		DLCount: s.cfg.CfstDLCount,
-		DLTime:  s.cfg.CfstDLTime,
-		Top:     s.cfg.CfstTop,
-		DD:      s.cfg.CfstDD,
+		URL:      s.cfg.CfstURL,
+		Threads:  s.cfg.CfstThreads,
+		Tests:    s.cfg.CfstTests,
+		DLCount:  s.cfg.CfstDLCount,
+		DLTime:   s.cfg.CfstDLTime,
+		Top:      s.cfg.CfstTop,
+		DD:       s.cfg.CfstDD,
+		ExtraIPs: extra,
 	}
 	results, err := RunCfst(ctx, s.cfg.CfstDir, s.cfg.CfstPath, opts)
 

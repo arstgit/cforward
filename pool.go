@@ -35,8 +35,9 @@ const (
 	// a proven-good IP is removed only when it is conclusively dead. A network
 	// outage can never satisfy this: failed cfst rounds do not advance the round
 	// counter, and any success (full or partial) resets the failure streak.
-	verifiedDeepFailStreak = 200 // consecutive failures since the last success
-	verifiedDeepUnseen     = 10  // absent from this many consecutive cfst rounds
+	verifiedDeepFailStreak = 200            // consecutive failures since the last success
+	verifiedDeepUnseen     = 10             // absent from this many consecutive cfst rounds
+	verifiedDeepMinIdle    = 72 * time.Hour // no payload served for this long
 
 	// Latency normalization ceiling (1000ms → 0 points)
 	latNormMs = 1000.0
@@ -326,7 +327,8 @@ func (p *Pool) AddCfstResults(results []CfstResult) (added, refreshed int) {
 	for ip, e := range p.entries {
 		if e.Verified &&
 			e.ConsecFail >= verifiedDeepFailStreak &&
-			round-e.LastSeenRound >= verifiedDeepUnseen {
+			round-e.LastSeenRound >= verifiedDeepUnseen &&
+			time.Since(e.LastActive) >= verifiedDeepMinIdle {
 			delete(p.entries, ip)
 			deepEvicted++
 			slog.Warn("verified ip deep-cleaned (conclusively dead)",

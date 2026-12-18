@@ -1299,10 +1299,13 @@ func TestVerifiedDeepCleanup(t *testing.T) {
 	})
 	pool.ReportConn("6.6.6.1", true, 100000, time.Second, 0) // verified, round 1
 
-	// 200 次连续失败
+	// 200 次连续失败 + 长时间无流量（LastActive 已过期）
 	for i := 0; i < 200; i++ {
 		pool.ReportConn("6.6.6.1", false, 0, time.Second, 0)
 	}
+	pool.mu.Lock()
+	pool.entries["6.6.6.1"].LastActive = time.Now().Add(-100 * time.Hour)
+	pool.mu.Unlock()
 	if _, ok := poolTop(pool, "6.6.6.1"); !ok {
 		t.Fatal("verified IP must survive until ALL deep conditions are met (rounds not yet elapsed)")
 	}
@@ -1345,5 +1348,37 @@ func TestVerifiedDeepCleanupSafe(t *testing.T) {
 	if _, ok := poolTop(pool, "6.6.6.3"); !ok {
 		t.Fatal("an IP with a recent success must not be deep-cleaned")
 	}
-	t.Logf("deep-cleanup safety OK")
+	t.Logf("deep-cleanup safety OK (recent success also satisfies the 72h idle guard)")
+}
+
+// 扫描清单生成：原 ip.txt + 每个 verified IP 一行；无 extras 时返回空。
+func TestBuildScanList(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(dir+"/ip.txt", []byte("104.16.0.0/12\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	path, err := buildScanList(dir, []string{"1.1.1.1", "2.2.2.2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	if !strings.Contains(content, "104.16.0.0/12") ||
+		!strings.Contains(content, "1.1.1.1") ||
+		!strings.Contains(content, "2.2.2.2") {
+		t.Fatalf("scan list content: %q", content)
+	}
+	// -f 参数被带入 cfst 命令行
+	args := cfstArgs(CfstOpts{ScanFile: path})
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-f "+path) {
+		t.Fatalf("args missing -f: %v", args)
+	}
+	// 无 extras → 空路径、不带 -f
+	if p2, _ := buildScanList(dir, nil); p2 != "" {
+		t.Fatalf("empty extras should return empty path")
+	}
 }
